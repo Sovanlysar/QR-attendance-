@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Instant Attendance System</title>
+    <style>
+        body { font-family: Arial, sans-serif; text-align: center; padding: 50px; background-color: #f4f6f9; }
+        .card { background: white; padding: 30px; border-radius: 10px; display: inline-block; box-shadow: 0 4px 8px rgba(0,0,0,0.1); width: 320px; }
+        input { padding: 12px; font-size: 16px; margin: 10px 0; width: 90%; border: 1px solid #ccc; border-radius: 5px; box-sizing: border-box; }
+        button { padding: 12px 20px; font-size: 16px; background-color: #007bff; color: white; border: none; border-radius: 5px; cursor: pointer; width: 100%; margin-top: 10px; font-weight: bold; }
+        button:hover { background-color: #0056b3; }
+        .hidden { display: none; }
+        .success { color: #28a745; font-size: 22px; font-weight: bold; }
+        .error { color: #dc3545; font-size: 18px; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+    <div class="card">
+        <!-- FIRST-TIME SETUP PANEL -->
+        <div id="register-ui" class="hidden">
+            <h2>First-Time Setup</h2>
+            <p>Link your device profile to skip typing next time.</p>
+            
+            <input type="text" id="student-name-input" placeholder="Type Your Full Name" oninput="triggerAutofillLookup()">
+            <input type="text" id="student-id-input" placeholder="ID Number (Autofills)">
+            <p id="major-display" style="color: #666; font-style: italic; margin: 5px 0; font-size: 14px;"></p>
+            
+            <button onclick="registerAndSubmit()">Register & Check In</button>
+        </div>
+
+        <!-- TRANSACTIONS STATUS SYSTEM PANEL -->
+        <div id="loading-ui">
+            <h2 id="loader-title">Processing Attendance...</h2>
+            <div id="status-message">Scanning system directory configuration data...</div>
+        </div>
+    </div>
+
+    <script>
+        let savedID = localStorage.getItem('local_student_token');
+        let savedName = localStorage.getItem('local_student_name');
+        let savedDevice = localStorage.getItem('local_device_fingerprint');
+        let savedMajor = localStorage.getItem('local_student_major'); // ➕ ADDED: Retrieve saved major from memory
+
+        let detectedMajor = ""; // ➕ ADDED: Global tracking variable for first-time registration lookup
+
+        // Automatic persistent device fingerprint compiler setup
+        if (!savedDevice) {
+            savedDevice = 'DEV-' + Math.random().toString(36).substring(2, 11).toUpperCase() + '-' + Date.now().toString().slice(-4);
+            localStorage.setItem('local_device_fingerprint', savedDevice);
+        }
+
+        window.onload = function() {
+            if (!savedID || !savedName) {
+                // Scenario A: Unknown data device profile. Show inputs.
+                document.getElementById('register-ui').classList.remove('hidden');
+                document.getElementById('loading-ui').classList.add('hidden');
+            } else {
+                // Scenario B: Stored browser token signature found. Bypass typing.
+                document.getElementById('loader-title').innerText = "Welcome Back!";
+                document.getElementById('status-message').innerText = "Verifying Identity for: " + savedName + "...";
+                sendDataToServer(savedID, savedName, savedDevice, savedMajor); // ➕ ADJUSTED: Passes savedMajor
+            }
+        };
+
+        function triggerAutofillLookup() {
+            let typedName = document.getElementById('student-name-input').value.trim();
+            
+            // Fires automatic background search after user inputs 3 letters
+            if (typedName.length >= 3) {
+                fetch('/get_id_by_name', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ name: typedName })
+                })
+                .then(response => response.json())
+                .then(data => {
+                    if (data.found) {
+                        document.getElementById('student-id-input').value = data.id;
+                        document.getElementById('major-display').innerText = "Major: " + data.major;
+                        document.getElementById('student-id-input').style.backgroundColor = "#e8f0fe";
+                        detectedMajor = data.major; // ➕ ADDED: Save found major dynamically
+                    } else {
+                        document.getElementById('student-id-input').value = "";
+                        document.getElementById('major-display').innerText = "";
+                        document.getElementById('student-id-input').style.backgroundColor = "";
+                        detectedMajor = ""; // ➕ ADDED: Clear if mismatch found
+                    }
+                });
+            }
+        }
+
+        function registerAndSubmit() {
+            let inputID = document.getElementById('student-id-input').value.trim();
+            let inputName = document.getElementById('student-name-input').value.trim();
+            
+            if (inputID === "" || inputName === "") {
+                alert("Please match a valid profile from the student roster directory!");
+                return;
+            }
+            
+            localStorage.setItem('local_student_token', inputID);
+            localStorage.setItem('local_student_name', inputName);
+            localStorage.setItem('local_student_major', detectedMajor); // ➕ ADDED: Permanently store major on device
+            
+            document.getElementById('register-ui').classList.add('hidden');
+            document.getElementById('loading-ui').classList.remove('hidden');
+            
+            sendDataToServer(inputID, inputName, savedDevice, detectedMajor); // ➕ ADJUSTED: Passes detectedMajor
+        }
+
+        function sendDataToServer(studentID, studentName, deviceID, studentMajor) { // ➕ ADJUSTED: Accept studentMajor parameter
+            fetch('/save_to_csv', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ 
+                    id: studentID,
+                    name: studentName,
+                    device: deviceID,
+                    major: studentMajor // ➕ ADDED: Send the major field payload to Python server
+                })
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (data.status === "success") {
+                    document.getElementById('status-message').innerHTML = "<span class='success'>✅ Attendance Logged Successfully!</span>";
+                } else if (data.status === "denied") {
+                    document.getElementById('status-message').innerHTML = "<span class='error'>❌ Check-in Blocked:<br>" + data.message + "</span>";
+                } else {
+                    document.getElementById('status-message').innerHTML = "<span class='error'>❌ Server processing script failed.</span>";
+                }
+            })
+            .catch(error => {
+                document.getElementById('status-message').innerHTML = "<span class='error'>❌ Connection Timed Out.<br>Check shared network connection.</span>";
+            });
+        }
+    </script>
+</body>
+</html>
